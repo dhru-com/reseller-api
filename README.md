@@ -1,258 +1,362 @@
-# Reseller Public API Integration
+# Dhru Fusion Pro Reseller API
 
-This project demonstrates the integration of a Reseller Public API using **PHP** and **Node.js**. It includes reusable components for API configuration, utility functions for making API calls, and example scripts to interact with various API endpoints effectively.
+Server-side PHP and Node.js examples for integrating an external application
+with a Dhru Fusion Pro workspace.
 
-<a href="https://documenter.getpostman.com/view/23443351/2sB2cShPhS#7fdc0833-9937-42cc-a652-c1d0d2706cdb" style="text-decoration:none;">
-<img src="https://img.shields.io/static/v1?label=Postman&message=API%20Documentation&color=orange&logo=postman&logoColor=white" alt="Postman Documentation">
-</a>
+The Reseller API can read the reseller account and catalogue, place paid
+orders, retrieve order status, and notify an HTTPS callback when an order
+reaches a final state.
 
+## API base and authentication
 
----
+Use your own Fusion Pro workspace domain:
 
-## Table of Contents
+```text
+https://YOUR-WORKSPACE-DOMAIN/api/reseller/v1
+```
 
-- [Project Structure](#project-structure)
-- [Scripts](#scripts)
-    - [Retrieve Account Information](#retrieve-account-information)
-    - [Get Products](#get-products)
-    - [Place New Order](#place-new-order)
-    - [Get Order Details](#get-order-details)
-- [Postman Documentation](#postman-documentation)
-- [Configuration](#configuration)
-- [API Helper Functions](#api-helper-functions)
-- [Notes](#notes)
-- [License](#license)
+Every request must send the generated **API token** as a Bearer credential:
 
----
+```http
+Authorization: Bearer YOUR_API_TOKEN
+Accept: application/json
+```
 
-## Project Structure
+Create the token from the reseller/client account's API Access screen. Reseller
+API access must be enabled for that account. A token is bound to:
 
-- `config.php`  
-  _Configurations for API URL, protocol, and Bearer token._
+- the selected wallet currency, which controls returned prices and balance;
+- its expiry date; and
+- its optional exact source-IP allowlist.
 
-- `helpers.php`  
-  _Utility functions for making API requests._
+Use the generated API token, not the separately returned API key. Keep the
+token on your server, never in browser JavaScript, mobile application code,
+source control, URLs, or logs.
 
-- `examples/`  
-  _Contains API example scripts:_
-    - `get-account-info.php` — Fetch account information.
-    - `get-products.php` — Fetch available products.
-    - `place-new-order.php` — Place a new order.
-    - `get-order-details.php` — Retrieve details of an order.
+## Supported endpoints
 
----
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/account` | Read the reseller profile and token-currency balance |
+| `GET` | `/products` | List available categories and products |
+| `GET` | `/products?product_id=...` | Read one product by numeric ID or UUID |
+| `POST` | `/order` | Create one or more paid orders |
+| `GET` | `/order?order_uuid=...` | Read one order or a comma-separated list |
 
-## Scripts
+`POST /order` is a write operation. It creates orders and may debit the
+reseller wallet. There is no dry-run mode.
 
-### Retrieve Account Information
+## Requirements
 
-**File**: `account/get-account-info.php`
+- PHP 8.1 or newer with the cURL extension; or
+- Node.js 18 or newer. The Node examples use built-in `fetch` and have no
+  package dependency.
 
-This script retrieves account details using the `/account` API endpoint.
+Configure either language with environment variables:
 
-- **Expected Response**:
-  ```json
-  {
-    "status": "success",
-    "message": "Your account details have been retrieved successfully.",
-    "code": 200,
-    "data": {
-      "currency": "EUR",
-      "balance": "450.78000",
-      "name": "John Doe",
-      "email": "johndoe@example.com"
-    }
+```bash
+export DHRU_RESELLER_BASE_URL='https://store.example/api/reseller/v1'
+export DHRU_RESELLER_TOKEN='replace-with-api-token'
+```
+
+The repository ignores `.env`, but the examples intentionally do not load it
+for you. Export the values through your shell or production secret manager.
+Read requests time out after 30 seconds and order requests after 300 seconds by
+default. Set `DHRU_RESELLER_TIMEOUT_SECONDS` to a value from 1-900 only when
+your environment requires a different limit.
+
+## Examples
+
+### Account
+
+```bash
+php examples/php/examples/get-account-info.php
+node examples/nodejs/examples/get-account-info.js
+```
+
+A successful response uses the common response envelope:
+
+```json
+{
+  "status": "success",
+  "message": "Your account details have been retrieved successfully.",
+  "code": 200,
+  "data": {
+    "currency": "USD",
+    "balance": "450.78000",
+    "name": "Example Reseller",
+    "email": "reseller@example.com"
   }
-  ```
+}
+```
 
-### Get Products
+### Products
 
-**File**: `products/get-products.php`
+```bash
+php examples/php/examples/get-products.php
+node examples/nodejs/examples/get-products.js
+```
 
-This script fetches the list of available products and their details using the `/products` API endpoint.
+The keys under `data.products` are numeric product IDs. Use that key as
+`product_id` when placing an order:
 
-- **Expected Response**:  
-  The endpoint returns a JSON response in the following format:
-  ```json
-  {
-    "status": "success",
-    "code": 200,
-    "data": {
-      "currency": "USD",
-      "categories": {
-        "C1": { "name": "Gaming Cards" },
-        "C2": { "name": "Gift Cards" },
-        "C3": { "name": "Subscription Services" }
-      },
-      "products": {
-        "aa12f456-7890-4abc-82fa-127890abcd12": {
-          "name": "PlayStation Store Gift Card - $50",
-          "type": "digital",
-          "cids": ["C1", "C2"],
-          "price": 45.00,
-          "fields": [
-             {
-               "type": "text",
-               "name": "Recipient Name",
-               "min": 3,
-               "max": 50,
-               "required": true
-             },
-             {
-               "type": "text",
-               "name": "Email Address",
-               "min": 5,
-               "max": 50,
-               "required": true
-               "Email": "email@domain.com",
-               "Username": "UsernameOne",
-             }
-          ]
-        }
-        // Additional products...
+```json
+{
+  "status": "success",
+  "code": 200,
+  "data": {
+    "currency": "USD",
+    "categories": {
+      "C12": {
+        "name": "IMEI Services",
+        "type": "imei"
+      }
+    },
+    "products": {
+      "123": {
+        "name": "Example IMEI Service",
+        "type": "imei",
+        "cid": "C12",
+        "cids": ["C12"],
+        "price": "1.25",
+        "time": "1-5 Minutes",
+        "fields": [
+          {
+            "type": "imei",
+            "name": "IMEI",
+            "required": true
+          }
+        ]
       }
     }
   }
-  ```
+}
+```
 
-### Place New Order
+To retrieve one complete record, including both `product_id` and
+`product_uuid`:
 
-**File**: `orders/place-new-order.php`
+```bash
+DHRU_PRODUCT_ID=123 php examples/php/examples/get-products.php
+DHRU_PRODUCT_ID=123 node examples/nodejs/examples/get-products.js
+```
 
-This script places a new order via the `/order` API endpoint.
+Always build order inputs from the returned `fields` schema. Fields vary by
+product.
 
-- **Request Details**:  
-  To place a new order, a POST request is sent to the `/order` endpoint with the following payload:
-  ```json
-  [
-    {
-      "product_uuid": "dd44ccc4-9139-11ef-9b79-11111111111",
-      "fields": [
-        {
-          "feedback_url": "https://example.com?action=feedback&order_id=112233",
-          "reference_id": "112233",
-          "Quantity": 1,
-          "IMEI": "11111111111119",
-          "username": "test-user"
-        },
-        { // Additional order for same product...
-          "feedback_url": "https://example.com?action=feedback&order_id=112234",
-          "reference_id": "112234",
-          "Quantity": 2,
-          "IMEI": "22222222222229",
-          "username": "example-user"
-        }
-      ]
-    },
-    {
-      "product_uuid": "ee55ddd4-9139-22ab-9b79-22222222222",
-      "fields": [
-        {
-          // Additional order for new product...
-          "feedback_url": "https://example.com?action=feedback&order_id=223344",
-          "reference_id": "223344",
-          "Quantity": 1,
-          "IMEI": "33333333333339",
-          "username": "another-user"
-        }
-      ]
-    }
-  ]
-  ```
+### Place an order
 
-    - **Key Fields in the Request**:
-        - `product_uuid` (string) - The unique identifier of the product or service to order (mandatory).
-        - `fields` (array) - An array containing details for each order request:
-            - `feedback_url` (string) - Optional. A URL to receive order status updates via POST requests when the status changes.
-            - `reference_id` (string) - A unique identifier for the order request (mandatory for tracking).
-            - `Quantity` (integer) - Quantity of the product being ordered (mandatory).
-            - Additional fields depend on the product (e.g., `"IMEI"`, `"username"`, etc.).
+Each top-level item identifies one product. Each object in its `fields` list
+creates one order for that product.
 
-- **Expected Response**:
-  When the request is successfully processed, the API returns a response similar to the following:
-  ```json
+```json
+[
   {
-    "status": "success",
-    "message": "4 Orders submitted",
-    "code": 200,
-    "data": [
+    "product_id": 123,
+    "fields": [
       {
-        "order_uuid": "D25040311111228272516",
-        "amount": 1,
-        "currency_code": "USD",
-        "reference_id": "112233"
-      },
-      {
-        "order_uuid": "Q25040311111231096887",
-        "amount": 2,
-        "currency_code": "USD",
-        "reference_id": "112234"
+        "IMEI": "490154203237518",
+        "feedback_url": "https://merchant.example/webhooks/dhru-order",
+        "reference_id": "merchant-order-1001",
+        "Quantity": 1
       }
     ]
   }
-  ```
+]
+```
 
-    - **Key Fields in the Response**:
-        - `status`: The status of the API call (`success` or `error`).
-        - `message`: A summary of the operation performed.
-        - `data`: An array of processed orders. Each object contains:
-            - `order_uuid`: A unique identifier for the created order.
-            - `amount`: The quantity of items processed for the order.
-            - `currency_code`: The transaction's currency (e.g., `USD`).
-            - `reference_id`: The reference ID provided in the request.
+Rules:
 
-- **Feedback URL (`feedback_url`)**:  
-  When the order's status changes (e.g., to `success` or `rejected`), a POST request is sent to the `feedback_url`.  
-  Example of the POST data:
-  ```json
-  {
-    "reference_id": "112233",
-    "order_id": "K25040303033085966213",
+- `product_id` is the numeric key returned by `GET /products`. A valid
+  `product_uuid` is also accepted, but do not mix identifier styles in one
+  multi-product request.
+- `fields` must contain at least one order object.
+- `feedback_url` is required for every order and must be HTTPS.
+- `reference_id` is required for every order. Use a unique value; the accepted
+  format is a string of 1-50 ASCII letters, digits, or hyphens.
+- `Quantity` is optional and defaults to `1`. When provided, it must be a
+  positive whole number and satisfy the product's advertised limits.
+- All other required values come from that product's `fields` schema.
+
+The runnable examples require explicit values so they cannot accidentally send
+their old sample order:
+
+```bash
+export DHRU_PRODUCT_ID='123'
+export DHRU_REFERENCE_ID='merchant-order-1001'
+export DHRU_FEEDBACK_URL='https://merchant.example/webhooks/dhru-order'
+export DHRU_ORDER_FIELDS_JSON='{"IMEI":"490154203237518"}'
+export DHRU_QUANTITY='1'
+
+php examples/php/examples/place-new-order.php
+# or
+node examples/nodejs/examples/place-new-order.js
+```
+
+One product with one order returns one nested result group:
+
+```json
+{
+  "status": "success",
+  "message": "1 Order submitted",
+  "code": 200,
+  "data": [
+    [
+      {
+        "order_uuid": "D25040311111228272516",
+        "amount": 1.25,
+        "currency_code": "USD",
+        "reference_id": "merchant-order-1001"
+      }
+    ]
+  ]
+}
+```
+
+`amount` is the monetary total charged in `currency_code`, not the order
+quantity. A returned item can also include `note`, for example when the same
+active order is detected as a duplicate.
+
+Batch size is limited by the connected supplier's order-batch setting, or to
+1,000 order rows when no supplier limit applies. Workspace/client placement
+limits can return HTTP `429`; honor the `Retry-After` header.
+
+An order timeout, connection failure, or invalid response is an **unknown
+outcome**: the server may already have created and charged the order before the
+client stopped waiting. Do not blindly retry `POST /order`. Reconcile the order
+in Fusion Pro first, using the unique `reference_id` and any response/order UUID
+you received.
+
+### Receive final order feedback
+
+Fusion Pro sends JSON to the order's `feedback_url` only when the order
+becomes `success` or `rejected`:
+
+```json
+{
+  "reference_id": "merchant-order-1001",
+  "order_id": "D25040311111228272516",
+  "status": "success",
+  "replay": "UHJvY2VzcyBjb21wbGV0ZWQ="
+}
+```
+
+- `order_id` is the Fusion Pro `order_uuid`.
+- `replay` is base64-encoded. Decode it only as untrusted text/data.
+- Return HTTP `200` quickly and process idempotently by
+  `order_id`/`reference_id`.
+- The callback does not currently carry a general cryptographic signature.
+  Treat it as a notification and verify the final state with authenticated
+  `GET /order` before releasing goods, codes, credits, or other value.
+
+Minimal receivers are included:
+
+```bash
+php -S 127.0.0.1:8080 examples/php/examples/receive-order-feedback.php
+PORT=8080 node examples/nodejs/examples/receive-order-feedback.js
+```
+
+These localhost commands are for development. Fusion Pro requires the
+configured callback URL itself to be publicly reachable over HTTPS.
+The included receivers only validate and acknowledge the sample payload; add
+durable idempotent storage and authenticated order verification before use.
+
+### Get order details
+
+```bash
+export DHRU_ORDER_UUID='D25040311111228272516'
+php examples/php/examples/get-order-details.php
+# or
+node examples/nodejs/examples/get-order-details.js
+```
+
+Single-order response:
+
+```json
+{
+  "status": "success",
+  "message": "Order Details",
+  "code": 200,
+  "data": {
+    "quantity": 1,
+    "replay": "Process completed",
     "status": "success",
-    "replay": "YWRmc2RmYXM="
+    "date_completed": "2025-04-03 11:25:35",
+    "date": "2025-04-03 11:11:12"
   }
-  ```
+}
+```
 
-    - **Key Fields in the Feedback**:
-        - `reference_id`: The reference ID for the order, provided during order submission.
-        - `order_id`: The unique identifier for the order.
-        - `status`: The current status of the order (e.g., `success`, `rejected`).
-        - `replay`: A base64-encoded message or data related to the order.
+For a bulk lookup, pass comma-separated order UUIDs in `DHRU_ORDER_UUID`.
+The response `data` is then keyed by each requested UUID.
 
-### Get Order Details
+Possible order states are `new`, `pre-checking`, `accepted`, `in-process`,
+`pending`, `verify`, `success`, and `rejected`. A single unknown UUID returns
+HTTP `404`. In a bulk lookup, an unknown UUID is instead represented inside an
+otherwise successful response as:
 
-**File**: `orders/get-order-details.php`
+```json
+{
+  "status": "rejected",
+  "replay": "Invalid order uuid!"
+}
+```
 
-This script retrieves details for a specific order using the `/order` API endpoint.
+Treat that bulk placeholder as "not found", not as proof that a real order was
+rejected.
 
-- **Expected Response**:
-  ```json
-  {
-    "status": "success",
-    "message": "Order Details",
-    "code": 200,
-    "data": {
-      "quantity": 1,
-      "status": "success",
-      "date": "2025-04-03 11:42:00"
-    }
-  }
-  ```
+## Error handling
 
----
+Responses use this envelope; `data`, `info`, and `meta` are optional and empty
+top-level fields can be omitted:
 
-## Postman Documentation
+```json
+{
+  "status": "success or error",
+  "message": "Human-readable result",
+  "code": 200,
+  "data": {},
+  "info": {},
+  "meta": {}
+}
+```
 
-Refer to the Postman documentation for further details on the API.
+Check both the HTTP status and the JSON `status`/`code`. For compatibility,
+some order validation failures currently use HTTP/code `201` with
+`status: "error"`; therefore any 2xx response must not automatically be
+treated as a successful order.
 
----
+Authentication failures return `401` or `402`, missing records can return
+`404`, placement limits return `429`, and temporary service failures can
+return `503`.
 
-## Notes
+## Postman
 
-- Ensure you have a valid Bearer Token configured in `config.php`.
+Import the version-controlled collection:
 
----
+[`postman/Dhru_Fusion_Pro_Reseller_API.postman_collection.json`](postman/Dhru_Fusion_Pro_Reseller_API.postman_collection.json)
+
+Set its `base_url`, `bearer_token`, `product_id`, `reference_id`,
+`feedback_url`, `order_fields_json`, optional `quantity`, and `order_uuid`
+variables before sending requests. Use `{}` for `order_fields_json` when a
+product has no additional fields. The collection rejects non-HTTPS remote base
+URLs. The place-order request creates a real paid order and is skipped unless
+`confirm_paid_order` is explicitly set to `YES`. Its script builds the payload
+from the validated variables and resets that confirmation to `NO` before each
+attempt. It also clears the collection's `reference_id` after building the
+request, so every paid request requires a fresh opt-in and reference. The
+exported token value is blank; mark your local `bearer_token` variable as
+sensitive in Postman and never export its current value.
+
+## Security checklist
+
+- Use HTTPS for the API and callback.
+- Store the Bearer token only in a server-side secret manager.
+- Restrict the token to known source IPs when possible.
+- Give every order a unique `reference_id`.
+- Make callback handling idempotent and verify final state with `GET /order`.
+- Never log tokens or full order fields containing customer data.
 
 ## License
 
-This project is licensed under the MIT License.
+MIT.

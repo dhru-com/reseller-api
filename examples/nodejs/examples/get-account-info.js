@@ -1,14 +1,13 @@
-const { callApi } = require("../helpers");
-const config = require("../config");
+const { callApi, printApiResult } = require("../helpers");
 
-(async () => {
-    // Define the API endpoint for fetching account details
-    const url = `${config.PROTOCOL}://${config.API_URL}/api/reseller/v1/account`;
+async function main() {
+    // Read-only: returns the profile and wallet selected when this token was created.
+    if (!printApiResult(await callApi("/account"))) {
+        process.exitCode = 1;
+    }
+}
 
-    // Make an API call to fetch account details
-    const response = await callApi(url, "GET");
-
-    // Output the API response
-    console.log("HTTP Code:", response.http_code);
-    console.log("Response:", response.response);
-})();
+main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+});

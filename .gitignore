@@ -1,0 +1,7 @@
+.idea/
+.env*
+!.env.example
+node_modules/
+*.log
+*.postman_environment.json
+*.postman_globals.json

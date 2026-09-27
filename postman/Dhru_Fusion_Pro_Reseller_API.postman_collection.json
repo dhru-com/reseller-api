@@ -1,0 +1,276 @@
+{
+  "info": {
+    "_postman_id": "9cc8fb15-55f4-4f3b-a088-d4f2e5e11e17",
+    "name": "Dhru Fusion Pro Reseller API",
+    "description": "Server-side Reseller API examples. POST /order creates real paid orders; there is no dry-run mode.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{bearer_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const baseUrl = pm.variables.replaceIn('{{base_url}}').trim();",
+          "const isHttps = /^https:\\/\\//i.test(baseUrl);",
+          "const isLoopback = /^http:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$)/i.test(baseUrl);",
+          "if (!isHttps && !isLoopback) {",
+          "    console.error('base_url must use HTTPS (HTTP is allowed only for localhost testing).');",
+          "    pm.execution.skipRequest();",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('Response is JSON', function () {",
+          "    pm.response.to.be.json;",
+          "});",
+          "pm.test('API operation succeeded', function () {",
+          "    const body = pm.response.json();",
+          "    pm.expect(pm.response.code).to.be.within(200, 299);",
+          "    pm.expect(body.status).to.eql('success');",
+          "    pm.expect(Number(body.code)).to.be.within(200, 299);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Account",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/account",
+          "host": ["{{base_url}}"],
+          "path": ["account"]
+        },
+        "description": "Returns the reseller profile and balance in the currency selected for this API token."
+      },
+      "response": []
+    },
+    {
+      "name": "Products",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/products",
+          "host": ["{{base_url}}"],
+          "path": ["products"]
+        },
+        "description": "Lists categories and products. Keys under data.products are numeric product IDs."
+      },
+      "response": []
+    },
+    {
+      "name": "Product details",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/products?product_id={{product_id}}",
+          "host": ["{{base_url}}"],
+          "path": ["products"],
+          "query": [
+            {
+              "key": "product_id",
+              "value": "{{product_id}}",
+              "description": "Numeric product ID or product UUID"
+            }
+          ]
+        },
+        "description": "Returns one complete product record, including its product_id, product_uuid and required fields."
+      },
+      "response": []
+    },
+    {
+      "name": "Place order - creates a paid order",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('order_payload', '[]');",
+              "const confirmPaidOrder = pm.collectionVariables.get('confirm_paid_order');",
+              "pm.collectionVariables.set('confirm_paid_order', 'NO');",
+              "const productId = String(pm.collectionVariables.get('product_id') || '').trim();",
+              "const referenceId = String(pm.collectionVariables.get('reference_id') || '').trim();",
+              "const feedbackUrl = String(pm.collectionVariables.get('feedback_url') || '').trim();",
+              "const quantity = String(pm.collectionVariables.get('quantity') || '').trim();",
+              "const rawOrderFields = String(pm.collectionVariables.get('order_fields_json') || '').trim();",
+              "let orderFields = null;",
+              "try {",
+              "    orderFields = JSON.parse(rawOrderFields);",
+              "} catch (error) {",
+              "    console.error('order_fields_json must be a JSON object.');",
+              "}",
+              "const productNumber = Number(productId);",
+              "const quantityNumber = quantity === '' ? null : Number(quantity);",
+              "const fieldsValid = orderFields !== null && typeof orderFields === 'object' && !Array.isArray(orderFields);",
+              "const reservedFields = fieldsValid && Object.keys(orderFields).some(function (name) {",
+              "    return ['feedback_url', 'reference_id', 'quantity'].includes(name.toLowerCase());",
+              "});",
+              "const inputsValid = /^\\d+$/.test(productId) && Number.isSafeInteger(productNumber) && productNumber > 0",
+              "    && /^[A-Za-z0-9-]{1,50}$/.test(referenceId)",
+              "    && /^https:\\/\\//i.test(feedbackUrl)",
+              "    && (quantity === '' || (/^\\d+$/.test(quantity) && Number.isSafeInteger(quantityNumber) && quantityNumber > 0))",
+              "    && fieldsValid && !reservedFields;",
+              "if (confirmPaidOrder !== 'YES') {",
+              "    console.error('Paid order skipped. Set collection variable confirm_paid_order to YES only for an intentional test.');",
+              "    pm.execution.skipRequest();",
+              "} else if (!inputsValid) {",
+              "    console.error('Paid order skipped. Set valid product_id, reference_id, HTTPS feedback_url, optional quantity and order_fields_json.');",
+              "    pm.execution.skipRequest();",
+              "} else {",
+              "    orderFields.feedback_url = feedbackUrl;",
+              "    orderFields.reference_id = referenceId;",
+              "    if (quantityNumber !== null) orderFields.Quantity = quantityNumber;",
+              "    pm.variables.set('order_payload', JSON.stringify([{ product_id: productNumber, fields: [orderFields] }], null, 2));",
+              "    pm.collectionVariables.set('reference_id', '');",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{order_payload}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/order",
+          "host": ["{{base_url}}"],
+          "path": ["order"]
+        },
+        "description": "WARNING: creates a real paid order and may debit the reseller wallet. Set order_fields_json to the exact product-specific fields returned by GET /products. feedback_url and reference_id are required. quantity is optional and defaults to 1. Every send requires confirm_paid_order=YES."
+      },
+      "response": []
+    },
+    {
+      "name": "Order details",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/order?order_uuid={{order_uuid}}",
+          "host": ["{{base_url}}"],
+          "path": ["order"],
+          "query": [
+            {
+              "key": "order_uuid",
+              "value": "{{order_uuid}}",
+              "description": "One order UUID or a comma-separated list"
+            }
+          ]
+        },
+        "description": "Returns the client-owned order state. Comma-separated order UUIDs return a map keyed by UUID."
+      },
+      "response": []
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://your-workspace.example/api/reseller/v1",
+      "type": "string"
+    },
+    {
+      "key": "bearer_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "product_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reference_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "feedback_url",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "quantity",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "order_fields_json",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "order_payload",
+      "value": "[]",
+      "type": "string"
+    },
+    {
+      "key": "order_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "confirm_paid_order",
+      "value": "NO",
+      "type": "string"
+    }
+  ]
+}

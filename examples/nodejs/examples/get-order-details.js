@@ -1,15 +1,20 @@
-const { callApi } = require("../helpers");
-const config = require("../config");
+const { callApi, printApiResult } = require("../helpers");
 
-(async () => {
-    // Define the API endpoint for fetching order details
-    const orderUuid = "E121110144452240"; // Replace with the actual order UUID
-    const url = `${config.PROTOCOL}://${config.API_URL}/api/reseller/v1/order?order_uuid=${orderUuid}`;
+async function main() {
+    const orderUuid = (process.env.DHRU_ORDER_UUID || "").trim();
+    if (!orderUuid) {
+        throw new Error(
+            "Set DHRU_ORDER_UUID to one order UUID, or a comma-separated list of order UUIDs."
+        );
+    }
 
-    // Make an API call to fetch the order details
-    const response = await callApi(url, "GET");
+    const query = new URLSearchParams({ order_uuid: orderUuid });
+    if (!printApiResult(await callApi(`/order?${query}`))) {
+        process.exitCode = 1;
+    }
+}
 
-    // Output the API response
-    console.log("HTTP Code:", response.http_code);
-    console.log("Response:", response.response);
-})();
+main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+});

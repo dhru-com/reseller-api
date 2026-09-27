@@ -1,14 +1,18 @@
-const { callApi } = require("../helpers");
-const config = require("../config");
+const { callApi, printApiResult } = require("../helpers");
 
-(async () => {
-    // Define the API endpoint for fetching products
-    const url = `${config.PROTOCOL}://${config.API_URL}/api/reseller/v1/products`;
+async function main() {
+    // With no ID, products are keyed by the numeric product_id used for orders.
+    const productId = (process.env.DHRU_PRODUCT_ID || "").trim();
+    const path = productId
+        ? `/products?${new URLSearchParams({ product_id: productId })}`
+        : "/products";
 
-    // Make an API call to fetch the product list
-    const response = await callApi(url, "GET");
+    if (!printApiResult(await callApi(path))) {
+        process.exitCode = 1;
+    }
+}
 
-    // Output the API response
-    console.log("HTTP Code:", response.http_code);
-    console.log("Response:", response.response);
-})();
+main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+});
