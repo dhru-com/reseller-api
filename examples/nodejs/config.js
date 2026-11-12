@@ -1,5 +1,13 @@
 const BASE_URL = (process.env.DHRU_RESELLER_BASE_URL || "").trim().replace(/\/+$/, "");
 const BEARER_TOKEN = (process.env.DHRU_RESELLER_TOKEN || "").trim();
+const statusReady = (process.env.DHRU_STATUS_POLLING_READY || "").trim();
+if (!["", "0", "1"].includes(statusReady)) throw new Error("DHRU_STATUS_POLLING_READY must be 0 or 1 after setup discovery.");
+const STATUS_POLLING_READY = statusReady === "1";
+const FEEDBACK_URL = (process.env.DHRU_FEEDBACK_URL || "").trim();
+const FEEDBACK_MODE = (process.env.DHRU_FEEDBACK_MODE || "").trim().toLowerCase();
+if (!["", "callback", "polling"].includes(FEEDBACK_MODE)) {
+    throw new Error("DHRU_FEEDBACK_MODE must be empty, callback or polling.");
+}
 const timeoutValue = (process.env.DHRU_RESELLER_TIMEOUT_SECONDS || "").trim();
 
 if (!BASE_URL) {
@@ -38,4 +46,4 @@ if (timeoutValue) {
     TIMEOUT_SECONDS = Number(timeoutValue);
 }
 
-module.exports = { BASE_URL, BEARER_TOKEN, TIMEOUT_SECONDS };
+module.exports = { BASE_URL, BEARER_TOKEN, TIMEOUT_SECONDS, FEEDBACK_URL, FEEDBACK_MODE, STATUS_POLLING_READY };

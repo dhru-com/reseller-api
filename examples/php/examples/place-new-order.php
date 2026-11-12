@@ -7,7 +7,9 @@ require_once __DIR__ . '/../helpers.php';
 // WARNING: this request creates a real order and may debit the reseller wallet.
 $productId = trim((string)getenv('DHRU_PRODUCT_ID'));
 $referenceId = trim((string)getenv('DHRU_REFERENCE_ID'));
-$feedbackUrl = trim((string)getenv('DHRU_FEEDBACK_URL'));
+$config = loadConfig();
+$feedbackUrl = $config['FEEDBACK_URL'];
+$feedbackMode = $config['FEEDBACK_MODE'];
 $productFieldsJson = trim((string)getenv('DHRU_ORDER_FIELDS_JSON'));
 $quantity = trim((string)getenv('DHRU_QUANTITY'));
 
@@ -25,9 +27,12 @@ if (!preg_match('/^[A-Za-z0-9-]{1,50}$/', $referenceId)) {
         'Set DHRU_REFERENCE_ID to 1-50 letters, digits or hyphens and keep it unique.'
     );
 }
-if (filter_var($feedbackUrl, FILTER_VALIDATE_URL) === false
-    || strtolower((string)parse_url($feedbackUrl, PHP_URL_SCHEME)) !== 'https') {
-    throw new RuntimeException('Set DHRU_FEEDBACK_URL to a valid HTTPS callback URL.');
+if ($feedbackUrl !== '' && (filter_var($feedbackUrl, FILTER_VALIDATE_URL) === false
+    || strtolower((string)parse_url($feedbackUrl, PHP_URL_SCHEME)) !== 'https')) {
+    throw new RuntimeException('DHRU_FEEDBACK_URL, when provided, must be a valid HTTPS URL.');
+}
+if ($feedbackMode === 'callback' && $feedbackUrl === '') {
+    throw new RuntimeException('Callback mode requires DHRU_FEEDBACK_URL.');
 }
 
 try {
@@ -47,9 +52,12 @@ foreach (array_keys($productFields) as $fieldName) {
 }
 
 $orderFields = array_merge($productFields, [
-    'feedback_url' => $feedbackUrl,
     'reference_id' => $referenceId,
 ]);
+
+if ($feedbackUrl !== '') {
+    $orderFields['feedback_url'] = $feedbackUrl;
+}
 
 // Quantity is optional. When omitted, the API defaults it to 1.
 if ($quantity !== '') {
@@ -69,5 +77,10 @@ $payload = [[
     'fields' => [$orderFields],
 ]];
 
-$result = callApi('/order', 'POST', [], $payload);
+// No header: a URL selects callbacks; no URL selects polling where advertised.
+if ($feedbackMode === 'polling' || ($feedbackMode === '' && $feedbackUrl === '')) {
+    requirePollingCapability();
+}
+$headers = $feedbackMode === '' ? [] : ['X-Dhru-Feedback-Mode: ' . $feedbackMode];
+$result = callApi('/order', 'POST', $headers, $payload);
 exit(printApiResult($result) ? 0 : 1);

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "9cc8fb15-55f4-4f3b-a088-d4f2e5e11e17",
     "name": "Dhru Fusion Pro Reseller API",
-    "description": "Server-side Reseller API examples. POST /order creates real paid orders; there is no dry-run mode.",
+    "description": "Server-side Reseller API examples. Optional feedback URL selects callbacks or capability-based polling without a mode header. Polling is Dev-first; discover order_status in Account. POST /order creates real paid orders; POST /order_query reads status.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -62,12 +62,51 @@
         ],
         "url": {
           "raw": "{{base_url}}/account",
-          "host": ["{{base_url}}"],
-          "path": ["account"]
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "account"
+          ]
         },
         "description": "Returns the reseller profile and balance in the currency selected for this API token."
       },
-      "response": []
+      "response": [],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('status_polling_ready', 'NO');",
+              "pm.collectionVariables.set('status_capability_base', '');"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "let body = null;",
+              "try { body = pm.response.json(); } catch (_) {}",
+              "const cap = body && body.data && body.data.capabilities && body.data.capabilities.order_status;",
+              "const supported = pm.response.code === 200 && body.status === 'success' && cap",
+              "    && cap.version === 1 && cap.mode === 'polling' && cap.path === 'order_query' && cap.lookup === 'order_uuid'",
+              "    && Number.isInteger(cap.max_items) && cap.max_items >= 1 && cap.max_items <= 1000",
+              "    && Number.isInteger(cap.max_body_bytes) && cap.max_body_bytes >= 1 && cap.max_body_bytes <= 262144",
+              "    && Number.isInteger(cap.max_response_bytes) && cap.max_response_bytes >= 1 && cap.max_response_bytes <= 8388608",
+              "    && cap.unavailable_state === 'unavailable';",
+              "pm.collectionVariables.set('status_polling_ready', supported ? 'YES' : 'NO');",
+              "pm.collectionVariables.set('status_capability_base', supported ? pm.variables.replaceIn('{{base_url}}').trim().replace(/\\/+$/, '') : '');",
+              "if (supported) {",
+              "    pm.collectionVariables.set('status_max_items', String(cap.max_items));",
+              "    pm.collectionVariables.set('status_max_body_bytes', String(cap.max_body_bytes));",
+              "}"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Products",
@@ -81,8 +120,12 @@
         ],
         "url": {
           "raw": "{{base_url}}/products",
-          "host": ["{{base_url}}"],
-          "path": ["products"]
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "products"
+          ]
         },
         "description": "Lists categories and products. Keys under data.products are numeric product IDs."
       },
@@ -100,8 +143,12 @@
         ],
         "url": {
           "raw": "{{base_url}}/products?product_id={{product_id}}",
-          "host": ["{{base_url}}"],
-          "path": ["products"],
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "products"
+          ],
           "query": [
             {
               "key": "product_id",
@@ -123,41 +170,46 @@
             "type": "text/javascript",
             "exec": [
               "pm.variables.set('order_payload', '[]');",
+              "pm.request.headers.remove('X-Dhru-Feedback-Mode');",
               "const confirmPaidOrder = pm.collectionVariables.get('confirm_paid_order');",
               "pm.collectionVariables.set('confirm_paid_order', 'NO');",
               "const productId = String(pm.collectionVariables.get('product_id') || '').trim();",
               "const referenceId = String(pm.collectionVariables.get('reference_id') || '').trim();",
               "const feedbackUrl = String(pm.collectionVariables.get('feedback_url') || '').trim();",
+              "const feedbackMode = String(pm.collectionVariables.get('feedback_mode') || '').trim().toLowerCase();",
               "const quantity = String(pm.collectionVariables.get('quantity') || '').trim();",
-              "const rawOrderFields = String(pm.collectionVariables.get('order_fields_json') || '').trim();",
               "let orderFields = null;",
-              "try {",
-              "    orderFields = JSON.parse(rawOrderFields);",
-              "} catch (error) {",
-              "    console.error('order_fields_json must be a JSON object.');",
-              "}",
+              "try { orderFields = JSON.parse(String(pm.collectionVariables.get('order_fields_json') || '').trim()); } catch (_) {}",
               "const productNumber = Number(productId);",
               "const quantityNumber = quantity === '' ? null : Number(quantity);",
               "const fieldsValid = orderFields !== null && typeof orderFields === 'object' && !Array.isArray(orderFields);",
-              "const reservedFields = fieldsValid && Object.keys(orderFields).some(function (name) {",
-              "    return ['feedback_url', 'reference_id', 'quantity'].includes(name.toLowerCase());",
-              "});",
+              "const reservedFields = fieldsValid && Object.keys(orderFields).some((name) => ['feedback_url', 'reference_id', 'quantity'].includes(name.toLowerCase()));",
+              "const modeValid = ['', 'callback', 'polling'].includes(feedbackMode);",
+              "const urlValid = feedbackUrl === '' || /^https:\\/\\/[^\\s]+$/i.test(feedbackUrl);",
               "const inputsValid = /^\\d+$/.test(productId) && Number.isSafeInteger(productNumber) && productNumber > 0",
-              "    && /^[A-Za-z0-9-]{1,50}$/.test(referenceId)",
-              "    && /^https:\\/\\//i.test(feedbackUrl)",
+              "    && /^[A-Za-z0-9-]{1,50}$/.test(referenceId) && modeValid && urlValid",
+              "    && !(feedbackMode === 'callback' && feedbackUrl === '')",
               "    && (quantity === '' || (/^\\d+$/.test(quantity) && Number.isSafeInteger(quantityNumber) && quantityNumber > 0))",
               "    && fieldsValid && !reservedFields;",
+              "const needsPolling = feedbackMode === 'polling' || (feedbackMode === '' && feedbackUrl === '');",
+              "const base = pm.variables.replaceIn('{{base_url}}').trim().replace(/\\/+$/, '');",
+              "const pollingReady = pm.collectionVariables.get('status_polling_ready') === 'YES'",
+              "    && pm.collectionVariables.get('status_capability_base') === base;",
               "if (confirmPaidOrder !== 'YES') {",
-              "    console.error('Paid order skipped. Set collection variable confirm_paid_order to YES only for an intentional test.');",
+              "    console.error('Paid order skipped. Set confirm_paid_order=YES only for an intentional purchase.');",
               "    pm.execution.skipRequest();",
               "} else if (!inputsValid) {",
-              "    console.error('Paid order skipped. Set valid product_id, reference_id, HTTPS feedback_url, optional quantity and order_fields_json.');",
+              "    console.error('Paid order skipped. Supply product/reference/fields; an optional feedback URL must use HTTPS, and callback mode needs a URL.');",
+              "    pm.execution.skipRequest();",
+              "} else if (needsPolling && !pollingReady) {",
+              "    console.error('Paid order skipped. Run Account and confirm this workspace advertises order_status polling.');",
               "    pm.execution.skipRequest();",
               "} else {",
-              "    orderFields.feedback_url = feedbackUrl;",
               "    orderFields.reference_id = referenceId;",
+              "    if (feedbackUrl !== '') orderFields.feedback_url = feedbackUrl;",
               "    if (quantityNumber !== null) orderFields.Quantity = quantityNumber;",
-              "    pm.variables.set('order_payload', JSON.stringify([{ product_id: productNumber, fields: [orderFields] }], null, 2));",
+              "    if (feedbackMode !== '') pm.request.headers.upsert({key:'X-Dhru-Feedback-Mode', value:feedbackMode});",
+              "    pm.variables.set('order_payload', JSON.stringify([{product_id:productNumber, fields:[orderFields]}], null, 2));",
               "    pm.collectionVariables.set('reference_id', '');",
               "}"
             ]
@@ -187,10 +239,14 @@
         },
         "url": {
           "raw": "{{base_url}}/order",
-          "host": ["{{base_url}}"],
-          "path": ["order"]
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "order"
+          ]
         },
-        "description": "WARNING: creates a real paid order and may debit the reseller wallet. Set order_fields_json to the exact product-specific fields returned by GET /products. feedback_url and reference_id are required. quantity is optional and defaults to 1. Every send requires confirm_paid_order=YES."
+        "description": "Creates a real paid order. reference_id is required; feedback_url and feedback_mode are optional. No mode header: a URL selects callbacks, omitted/empty selects polling only where order_status is advertised. Explicit callback requires a URL; explicit polling requires the capability. Every send requires confirm_paid_order=YES."
       },
       "response": []
     },
@@ -205,18 +261,104 @@
           }
         ],
         "url": {
-          "raw": "{{base_url}}/order?order_uuid={{order_uuid}}",
-          "host": ["{{base_url}}"],
-          "path": ["order"],
+          "raw": "{{base_url}}/order?order_uuid={{request_order_uuid}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "order"
+          ],
           "query": [
             {
               "key": "order_uuid",
-              "value": "{{order_uuid}}",
-              "description": "One order UUID or a comma-separated list"
+              "value": "{{request_order_uuid}}",
+              "description": "One supplier order identifier"
             }
           ]
         },
-        "description": "Returns the client-owned order state. Comma-separated order UUIDs return a map keyed by UUID."
+        "description": "Capability-gated single status lookup. replay is plain text; unavailable/expired results return503 with retry timing. Never automatically repurchase."
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const base = pm.variables.replaceIn('{{base_url}}').trim().replace(/\\/+$/, '');",
+              "const id = String(pm.collectionVariables.get('order_uuid') || '').trim();",
+              "if (pm.collectionVariables.get('status_polling_ready') !== 'YES' || pm.collectionVariables.get('status_capability_base') !== base) {",
+              "    console.error('Run Account first; this workspace must advertise order_status polling.');",
+              "    pm.execution.skipRequest();",
+              "} else if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id)) {",
+              "    console.error('Supply one valid order_uuid; use Bulk order status for multiple IDs.');",
+              "    pm.execution.skipRequest();",
+              "} else pm.variables.set('request_order_uuid', id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bulk order status",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.variables.set('order_query_payload', '{\"schema\":1,\"lookup\":\"order_uuid\",\"ids\":[]}');",
+              "const base = pm.variables.replaceIn('{{base_url}}').trim().replace(/\\/+$/, '');",
+              "let ids = null;",
+              "try { ids = JSON.parse(String(pm.collectionVariables.get('order_uuids_json') || '[]')); } catch (_) {}",
+              "const maxItems = Math.min(1000, Number(pm.collectionVariables.get('status_max_items')) || 0);",
+              "const maxBytes = Math.min(262144, Number(pm.collectionVariables.get('status_max_body_bytes')) || 0);",
+              "const valid = Array.isArray(ids) && ids.length >= 1 && ids.length <= maxItems && new Set(ids).size === ids.length",
+              "    && ids.every((id) => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id));",
+              "if (pm.collectionVariables.get('status_polling_ready') !== 'YES' || pm.collectionVariables.get('status_capability_base') !== base || !valid) {",
+              "    console.error('Run Account and set order_uuids_json to 1-1000 distinct IDs within its advertised limit.');",
+              "    pm.execution.skipRequest();",
+              "} else {",
+              "    // All allowed IDs and keys are ASCII, so string length is the UTF-8 byte length.",
+              "    const payload = JSON.stringify({schema:1, lookup:'order_uuid', ids});",
+              "    if (payload.length > maxBytes) { console.error('Bulk status body exceeds advertised size.'); pm.execution.skipRequest(); }",
+              "    else pm.variables.set('order_query_payload', payload);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{{order_query_payload}}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/order_query",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "order_query"
+          ]
+        },
+        "description": "Read-only schema 1 order_uuid lookup, at most 1000 distinct IDs/256KiB input/8MiB output. data.items may contain state unavailable; that is not a supplier rejection or permission to repurchase. Honor 429 and Retry-After."
       },
       "response": []
     }
@@ -270,6 +412,46 @@
     {
       "key": "confirm_paid_order",
       "value": "NO",
+      "type": "string"
+    },
+    {
+      "key": "feedback_mode",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "status_polling_ready",
+      "value": "NO",
+      "type": "string"
+    },
+    {
+      "key": "status_capability_base",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "status_max_items",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "status_max_body_bytes",
+      "value": "0",
+      "type": "string"
+    },
+    {
+      "key": "request_order_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "order_uuids_json",
+      "value": "[]",
+      "type": "string"
+    },
+    {
+      "key": "order_query_payload",
+      "value": "{\"schema\":1,\"lookup\":\"order_uuid\",\"ids\":[]}",
       "type": "string"
     }
   ]

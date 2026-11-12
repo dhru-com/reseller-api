@@ -1,10 +1,12 @@
-const { callApi, printApiResult } = require("../helpers");
+const { callApi, printApiResult, requirePollingCapability } = require("../helpers");
+const config = require("../config");
 
 async function main() {
     // WARNING: this request creates a real order and may debit the reseller wallet.
     const productId = (process.env.DHRU_PRODUCT_ID || "").trim();
     const referenceId = (process.env.DHRU_REFERENCE_ID || "").trim();
-    const feedbackUrl = (process.env.DHRU_FEEDBACK_URL || "").trim();
+    const feedbackUrl = config.FEEDBACK_URL;
+    const feedbackMode = config.FEEDBACK_MODE;
     const quantity = (process.env.DHRU_QUANTITY || "").trim();
 
     const numericProductId = Number(productId);
@@ -18,14 +20,16 @@ async function main() {
             "Set DHRU_REFERENCE_ID to 1-50 letters, digits or hyphens and keep it unique."
         );
     }
-    let parsedFeedbackUrl;
-    try {
-        parsedFeedbackUrl = new URL(feedbackUrl);
-    } catch {
-        throw new Error("DHRU_FEEDBACK_URL must be a valid HTTPS callback URL.");
+    if (feedbackUrl) {
+        let parsedFeedbackUrl;
+        try { parsedFeedbackUrl = new URL(feedbackUrl); }
+        catch { throw new Error("DHRU_FEEDBACK_URL, when provided, must be a valid HTTPS URL."); }
+        if (parsedFeedbackUrl.protocol !== "https:") {
+            throw new Error("DHRU_FEEDBACK_URL, when provided, must be a valid HTTPS URL.");
+        }
     }
-    if (parsedFeedbackUrl.protocol !== "https:") {
-        throw new Error("DHRU_FEEDBACK_URL must be a valid HTTPS callback URL.");
+    if (feedbackMode === "callback" && !feedbackUrl) {
+        throw new Error("Callback mode requires DHRU_FEEDBACK_URL.");
     }
 
     let productFields;
@@ -46,9 +50,10 @@ async function main() {
 
     const orderFields = {
         ...productFields,
-        feedback_url: feedbackUrl,
         reference_id: referenceId,
     };
+
+    if (feedbackUrl) orderFields.feedback_url = feedbackUrl;
 
     // Quantity is optional. When omitted, the API defaults it to 1.
     if (quantity) {
@@ -62,7 +67,12 @@ async function main() {
     }
 
     const payload = [{ product_id: numericProductId, fields: [orderFields] }];
-    if (!printApiResult(await callApi("/order", "POST", {}, payload))) {
+    // No header: a URL selects callbacks; no URL selects polling where advertised.
+    if (feedbackMode === "polling" || (!feedbackMode && !feedbackUrl)) {
+        await requirePollingCapability();
+    }
+    const headers = feedbackMode ? { "X-Dhru-Feedback-Mode": feedbackMode } : {};
+    if (!printApiResult(await callApi("/order", "POST", headers, payload))) {
         process.exitCode = 1;
     }
 }

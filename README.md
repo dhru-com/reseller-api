@@ -1,153 +1,119 @@
 # Dhru Fusion Pro Reseller API
 
-Server-side PHP and Node.js examples for integrating an external application
-with a Dhru Fusion Pro workspace.
+Server-side PHP and Node.js examples for account/catalogue reads, paid order
+placement, optional HTTPS feedback, and capability-based order status reads.
 
-The Reseller API can read the reseller account and catalogue, place paid
-orders, retrieve order status, and notify an HTTPS callback when an order
-reaches a final state.
+## Availability
+
+Check `GET /account` before selecting a delivery workflow. The isolated polling
+service is being rolled out to Dev first; this repository does **not** mean that
+every production workspace already supports it. Use polling only when that
+workspace advertises `data.capabilities.order_status`. Otherwise use the
+workspace's supported callback workflow.
 
 ## API base and authentication
 
-Use your own Fusion Pro workspace domain:
+Use your Fusion Pro workspace domain:
 
 ```text
 https://YOUR-WORKSPACE-DOMAIN/api/reseller/v1
 ```
 
-Every request must send the generated **API token** as a Bearer credential:
+Every request sends the generated API token:
 
 ```http
 Authorization: Bearer YOUR_API_TOKEN
 Accept: application/json
 ```
 
-Create the token from the reseller/client account's API Access screen. Reseller
-API access must be enabled for that account. A token is bound to:
+Create it in the reseller account's API Access screen. Use the API **token**,
+not the separately returned API key. Keep it server-side, outside source
+control, browser/mobile application code, URLs and logs.
 
-- the selected wallet currency, which controls returned prices and balance;
-- its expiry date; and
-- its optional exact source-IP allowlist.
+The token selects a wallet currency and has an expiry. Account, catalogue and
+placement requests enforce account API access and the configured source-IP
+allowlist. The isolated status reader verifies the JWT and tenant/client order
+ownership without consulting live account/token/IP records on every read.
+Disabling or deleting a token therefore does not revoke its own-order status
+reads before that JWT expires.
 
-Use the generated API token, not the separately returned API key. Keep the
-token on your server, never in browser JavaScript, mobile application code,
-source control, URLs, or logs.
-
-## Supported endpoints
+## Endpoints
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/account` | Read the reseller profile and token-currency balance |
-| `GET` | `/products` | List available categories and products |
-| `GET` | `/products?product_id=...` | Read one product by numeric ID or UUID |
-| `POST` | `/order` | Create one or more paid orders |
-| `GET` | `/order?order_uuid=...` | Read one order or a comma-separated list |
+| `GET` | `/account` | Account, token-currency balance and capabilities |
+| `GET` | `/products` | Categories and products |
+| `GET` | `/products?product_id=...` | One product by numeric ID or UUID |
+| `POST` | `/order` | Create paid orders |
+| `GET` | `/order?order_uuid=...` | Compatible single-order status response |
+| `POST` | `/order_query` | Bounded bulk status or separate reference acknowledgement lookup |
 
-`POST /order` is a write operation. It creates orders and may debit the
-reseller wallet. There is no dry-run mode.
+`POST /order` may debit the reseller wallet. There is no dry-run mode.
+`POST /order_query` is a read operation and never places an order.
 
-## Requirements
+## Configure the examples
 
-- PHP 8.1 or newer with the cURL extension; or
-- Node.js 18 or newer. The Node examples use built-in `fetch` and have no
-  package dependency.
-
-Configure either language with environment variables:
+Use PHP 8.1+ with cURL, or Node.js 18+ with built-in `fetch`:
 
 ```bash
 export DHRU_RESELLER_BASE_URL='https://store.example/api/reseller/v1'
 export DHRU_RESELLER_TOKEN='replace-with-api-token'
 ```
 
-The repository ignores `.env`, but the examples intentionally do not load it
-for you. Export the values through your shell or production secret manager.
-Read requests time out after 30 seconds and order requests after 300 seconds by
-default. Set `DHRU_RESELLER_TIMEOUT_SECONDS` to a value from 1-900 only when
-your environment requires a different limit.
-
-## Examples
-
-### Account
+The examples do not automatically load `.env`. Export variables through your
+shell or secret manager. Reads default to a 30-second timeout; paid placement
+defaults to 300 seconds. `DHRU_RESELLER_TIMEOUT_SECONDS` optionally overrides
+this with an integer from 1–900. A placement timeout is an unknown outcome,
+not permission to send another paid order.
 
 ```bash
 php examples/php/examples/get-account-info.php
 node examples/nodejs/examples/get-account-info.js
-```
-
-A successful response uses the common response envelope:
-
-```json
-{
-  "status": "success",
-  "message": "Your account details have been retrieved successfully.",
-  "code": 200,
-  "data": {
-    "currency": "USD",
-    "balance": "450.78000",
-    "name": "Example Reseller",
-    "email": "reseller@example.com"
-  }
-}
-```
-
-### Products
-
-```bash
 php examples/php/examples/get-products.php
 node examples/nodejs/examples/get-products.js
 ```
 
-The keys under `data.products` are numeric product IDs. Use that key as
-`product_id` when placing an order:
+Set `DHRU_PRODUCT_ID` to retrieve one product. Product IDs are the numeric keys
+under `data.products`; a complete product record also contains `product_uuid`.
+Build inputs from that product's returned `fields` schema.
+
+## Discover status polling separately
+
+An enabled workspace advertises this independent capability in `GET /account`:
 
 ```json
 {
-  "status": "success",
-  "code": 200,
   "data": {
-    "currency": "USD",
-    "categories": {
-      "C12": {
-        "name": "IMEI Services",
-        "type": "imei"
-      }
-    },
-    "products": {
-      "123": {
-        "name": "Example IMEI Service",
-        "type": "imei",
-        "cid": "C12",
-        "cids": ["C12"],
-        "price": "1.25",
-        "time": "1-5 Minutes",
-        "fields": [
-          {
-            "type": "imei",
-            "name": "IMEI",
-            "required": true
-          }
-        ]
+    "capabilities": {
+      "order_status": {
+        "version": 1,
+        "mode": "polling",
+        "path": "order_query",
+        "lookup": "order_uuid",
+        "max_items": 1000,
+        "max_body_bytes": 262144,
+        "max_response_bytes": 8388608,
+        "unavailable_state": "unavailable"
       }
     }
   }
 }
 ```
 
-To retrieve one complete record, including both `product_id` and
-`product_uuid`:
+Do not infer polling support from `order_feedback`, `order_reference`, the
+supplier name, or the presence of an order UUID. Cache capability discovery in
+a long-running client; do not fetch `/account` before every status poll.
+Use the Account example once at setup. The status examples require
+`DHRU_STATUS_POLLING_READY=1` after that discovery and make **no account or
+catalogue request** on their steady read path. The placement example may
+discover before a paid request. Reconfirm setup when changing the base URL;
+production applications should cache the full capability and its limits per
+workspace.
 
-```bash
-DHRU_PRODUCT_ID=123 php examples/php/examples/get-products.php
-DHRU_PRODUCT_ID=123 node examples/nodejs/examples/get-products.js
-```
+## Place an order
 
-Always build order inputs from the returned `fields` schema. Fields vary by
-product.
-
-### Place an order
-
-Each top-level item identifies one product. Each object in its `fields` list
-creates one order for that product.
+Each top-level object selects one product; each object in `fields` creates one
+order. This example omits the optional feedback URL:
 
 ```json
 [
@@ -156,7 +122,6 @@ creates one order for that product.
     "fields": [
       {
         "IMEI": "490154203237518",
-        "feedback_url": "https://merchant.example/webhooks/dhru-order",
         "reference_id": "merchant-order-1001",
         "Quantity": 1
       }
@@ -165,33 +130,55 @@ creates one order for that product.
 ]
 ```
 
-Rules:
+- `reference_id` is always required: 1–50 ASCII letters, digits or hyphens.
+  Generate a unique value for each intended order and keep it for reconciliation.
+- `feedback_url` is optional. When supplied, it must be a valid HTTPS callback
+  URL. Never use the API token as a callback URL secret.
+- `Quantity` defaults to `1`; a supplied value must be a positive whole number
+  within the product's limits.
+- Other required fields come from the product schema.
+- A valid `product_uuid` can replace `product_id`; keep one identifier style
+  throughout a multi-product request.
 
-- `product_id` is the numeric key returned by `GET /products`. A valid
-  `product_uuid` is also accepted, but do not mix identifier styles in one
-  multi-product request.
-- `fields` must contain at least one order object.
-- `feedback_url` is required for every order and must be HTTPS.
-- `reference_id` is required for every order. Use a unique value; the accepted
-  format is a string of 1-50 ASCII letters, digits, or hyphens.
-- `Quantity` is optional and defaults to `1`. When provided, it must be a
-  positive whole number and satisfy the product's advertised limits.
-- All other required values come from that product's `fields` schema.
+Without an `X-Dhru-Feedback-Mode` header, the request selects its workflow from
+all order objects:
 
-The runnable examples require explicit values so they cannot accidentally send
-their old sample order:
+| Order fields in the request | Workflow |
+| --- | --- |
+| Every order supplies a feedback URL | Callback delivery |
+| Every feedback URL is omitted or empty | Polling, only where `order_status` is ready |
+| Some supply a URL and others omit it | HTTP `400`; split into separate requests |
+
+An optional `X-Dhru-Feedback-Mode: callback` or `polling` header explicitly
+selects the workflow for the whole request. Callback mode requires a URL for
+every order. Polling mode requires the advertised polling capability and does
+not deliver callbacks, even if URLs were included. Omitting the header is the
+normal default; no special header is needed just to omit `feedback_url`.
+
+The examples require deliberate order inputs:
 
 ```bash
 export DHRU_PRODUCT_ID='123'
 export DHRU_REFERENCE_ID='merchant-order-1001'
-export DHRU_FEEDBACK_URL='https://merchant.example/webhooks/dhru-order'
 export DHRU_ORDER_FIELDS_JSON='{"IMEI":"490154203237518"}'
-export DHRU_QUANTITY='1'
+export DHRU_QUANTITY='1'              # optional
+unset DHRU_FEEDBACK_URL DHRU_FEEDBACK_MODE
 
 php examples/php/examples/place-new-order.php
 # or
 node examples/nodejs/examples/place-new-order.js
 ```
+
+To receive callbacks instead, set the URL before placing the order:
+
+```bash
+export DHRU_FEEDBACK_URL='https://merchant.example/webhooks/dhru-order'
+# DHRU_FEEDBACK_MODE is optional; callback or polling explicitly overrides auto selection.
+```
+
+The examples check polling availability before a no-URL or explicit polling
+placement. They do not send the paid request when that check fails. A callback
+placement can still be used with a workspace that does not advertise polling.
 
 One product with one order returns one nested result group:
 
@@ -200,37 +187,36 @@ One product with one order returns one nested result group:
   "status": "success",
   "message": "1 Order submitted",
   "code": 200,
-  "data": [
-    [
-      {
-        "order_uuid": "D25040311111228272516",
-        "amount": 1.25,
-        "currency_code": "USD",
-        "reference_id": "merchant-order-1001"
-      }
-    ]
-  ]
+  "data": [[{
+    "order_uuid": "D25040311111228272516",
+    "amount": 1.25,
+    "currency_code": "USD",
+    "reference_id": "merchant-order-1001"
+  }]]
 }
 ```
 
-`amount` is the monetary total charged in `currency_code`, not the order
-quantity. A returned item can also include `note`, for example when the same
-active order is detected as a duplicate.
+`amount` is the charged monetary total, not the quantity. An item may also
+contain `note`. Placement limits are separate from status-read limits; follow
+the workspace/supplier's placement limits and HTTP `429` retry timing.
 
-Batch size is limited by the connected supplier's order-batch setting, or to
-1,000 order rows when no supplier limit applies. Workspace/client placement
-limits can return HTTP `429`; honor the `Retry-After` header.
+If placement times out or its response is lost/invalid, the server may already
+have accepted and charged it. Keep the original reference, workflow and
+callback URL. Reconcile the accepted order UUID or workspace order history
+before any further purchase. A unique `reference_id` alone is not a blanket
+idempotency or automatic-retry guarantee.
 
-An order timeout, connection failure, or invalid response is an **unknown
-outcome**: the server may already have created and charged the order before the
-client stopped waiting. Do not blindly retry `POST /order`. Reconcile the order
-in Fusion Pro first, using the unique `reference_id` and any response/order UUID
-you received.
+`order_reference` is a separate negotiated acknowledgement-recovery feature.
+Where supported for your client, `POST /order_query` with
+`lookup: "reference_id"` resolves accepted UUID/identity metadata; it does not
+return final result codes. Follow that capability's reference/header contract.
+Do not repeatedly use reference lookup as status polling, or automatically
+repurchase when it returns no acknowledgement.
 
-### Receive final order feedback
+## Receive final feedback
 
-Fusion Pro sends JSON to the order's `feedback_url` only when the order
-becomes `success` or `rejected`:
+When callback delivery was selected, Fusion Pro POSTs JSON to `feedback_url`
+once an order becomes `success` or `rejected`:
 
 ```json
 {
@@ -241,36 +227,40 @@ becomes `success` or `rejected`:
 }
 ```
 
-- `order_id` is the Fusion Pro `order_uuid`.
-- `replay` is base64-encoded. Decode it only as untrusted text/data.
-- Return HTTP `200` quickly and process idempotently by
-  `order_id`/`reference_id`.
-- The callback does not currently carry a general cryptographic signature.
-  Treat it as a notification and verify the final state with authenticated
-  `GET /order` before releasing goods, codes, credits, or other value.
+`order_id` is the supplier's `order_uuid`. Callback `replay` is base64-encoded;
+decode it as untrusted text/data. Persist events idempotently by
+`order_id`/`reference_id` and return HTTP `200` promptly. The payload does not
+carry a general cryptographic signature. Authenticate your receiver and verify
+the final state through an authenticated status read where supported before
+releasing goods, codes, credits or other value.
 
-Minimal receivers are included:
+The existing minimal receivers validate and acknowledge sample payloads; they
+do not implement durable storage or business settlement:
 
 ```bash
 php -S 127.0.0.1:8080 examples/php/examples/receive-order-feedback.php
 PORT=8080 node examples/nodejs/examples/receive-order-feedback.js
 ```
 
-These localhost commands are for development. Fusion Pro requires the
-configured callback URL itself to be publicly reachable over HTTPS.
-The included receivers only validate and acknowledge the sample payload; add
-durable idempotent storage and authenticated order verification before use.
+These listeners are for local development. The actual callback URL must be
+publicly reachable over HTTPS. Do not log its credentials or full customer
+order fields.
 
-### Get order details
+## Read order status
+
+Discover the advertised `order_status` capability once at setup, then configure
+the examples below. They send only the direct status request, so a cron loop
+does not repeatedly reach `/account` or the primary database:
 
 ```bash
+# Only after Account confirmed the version1 capability and limits above for this base URL:
+export DHRU_STATUS_POLLING_READY='1'
 export DHRU_ORDER_UUID='D25040311111228272516'
 php examples/php/examples/get-order-details.php
-# or
 node examples/nodejs/examples/get-order-details.js
 ```
 
-Single-order response:
+A single `GET /order?order_uuid=...` preserves the compatible response:
 
 ```json
 {
@@ -287,75 +277,85 @@ Single-order response:
 }
 ```
 
-For a bulk lookup, pass comma-separated order UUIDs in `DHRU_ORDER_UUID`.
-The response `data` is then keyed by each requested UUID.
-
-Possible order states are `new`, `pre-checking`, `accepted`, `in-process`,
-`pending`, `verify`, `success`, and `rejected`. A single unknown UUID returns
-HTTP `404`. In a bulk lookup, an unknown UUID is instead represented inside an
-otherwise successful response as:
+Set `DHRU_ORDER_UUID` to comma-separated IDs for the examples to use the modern
+bulk endpoint instead:
 
 ```json
 {
-  "status": "rejected",
-  "replay": "Invalid order uuid!"
+  "schema": 1,
+  "lookup": "order_uuid",
+  "ids": ["D25040311111228272516", "missing-order-1002"]
 }
 ```
 
-Treat that bulk placeholder as "not found", not as proof that a real order was
-rejected.
+Send this JSON with `POST /order_query`. A successful response has
+`data.schema: 1`, `data.lookup: "order_uuid"`, numeric `data.client_id`, and
+`data.items` keyed by the requested IDs. A found item includes `state: "found"`,
+its order/reference/product identity, quantity, input hash, payment/status,
+dates and plain-text `replay`. Unlike callback feedback, status-read `replay`
+is **not** base64-encoded. Missing, unavailable or expired projections use:
+
+```json
+{"state":"unavailable","order_uuid":"missing-order-1002"}
+```
+
+Supported order statuses are `new`, `pre-checking`, `accepted`, `in-process`,
+`pending`, `verify`, `success` and `rejected`. `state: "unavailable"` is not a
+supplier rejection and does not prove that an order was never accepted. Do not
+refund, reset or repurchase automatically because of it. A single unavailable
+lookup returns HTTP `503` / `ORDER_RESULT_UNAVAILABLE` with retry timing; a bulk
+lookup can return HTTP `200` containing unavailable items.
+
+Status-read limits are up to **1,000 distinct IDs**, **256 KiB request JSON**
+and **8 MiB response JSON**. Use smaller batches if a result set exceeds the
+response limit. The reader's default rate budget is 60 requests per 60 seconds
+per customer and serving location; multiple tokens for that customer share
+the location's budget. Honor HTTP `429` / `STATUS_RATE_LIMITED` and
+`Retry-After`. Do not spin on failures. HTTP `413` means reduce the batch size.
+
+Pending results have no terminal-retention expiry. Success/rejected result
+projections are retained for seven days after the terminal change; polling
+does not extend that boundary. Projection cleanup does not delete the
+provider's original order history. Unavailable/expired reads do not fall back
+to the primary order database, and must never trigger an automatic purchase.
 
 ## Error handling
 
-Responses use this envelope; `data`, `info`, and `meta` are optional and empty
-top-level fields can be omitted:
+Check HTTP status, JSON `status`/`code`, and each order/item outcome. A 2xx HTTP
+response alone does not prove success; some validation errors on existing
+hosts use HTTP/code `201` with `status: "error"`.
 
-```json
-{
-  "status": "success or error",
-  "message": "Human-readable result",
-  "code": 200,
-  "data": {},
-  "info": {},
-  "meta": {}
-}
-```
-
-Check both the HTTP status and the JSON `status`/`code`. For compatibility,
-some order validation failures currently use HTTP/code `201` with
-`status: "error"`; therefore any 2xx response must not automatically be
-treated as a successful order.
-
-Authentication failures return `401` or `402`, missing records can return
-`404`, placement limits return `429`, and temporary service failures can
-return `503`.
+Authentication failures can return `401`/`402`; invalid requests `400`, large
+status requests/responses `413`, rate limits `429`, and temporarily unavailable
+results/services `503`. The examples expose `Retry-After` on `429`/`503` and do
+not retry a paid placement. A read-only `POST /order_query` transport failure
+is not an unknown paid-order outcome.
 
 ## Postman
 
-Import the version-controlled collection:
+Import [the collection](postman/Dhru_Fusion_Pro_Reseller_API.postman_collection.json).
+Set `base_url`, a sensitive local `bearer_token`, and your product/reference/
+field variables. `feedback_url` and `feedback_mode` default to empty. Run
+**Account** to discover and cache polling availability before no-URL placement
+or status reads; discovery is tied to the configured base URL.
 
-[`postman/Dhru_Fusion_Pro_Reseller_API.postman_collection.json`](postman/Dhru_Fusion_Pro_Reseller_API.postman_collection.json)
+**Place order** sends a real paid order only after `confirm_paid_order=YES`.
+Its script resets confirmation to `NO` and clears the used `reference_id` after
+building the payload. A missing/empty feedback URL is omitted from that
+payload; an optional explicit mode adds its header. Polling selections are
+skipped if capability discovery has not succeeded. Use `order_uuid` for one
+status read or `order_uuids_json` for the bounded bulk reader. An unavailable
+item is never a successful delivery or permission to reorder.
 
-Set its `base_url`, `bearer_token`, `product_id`, `reference_id`,
-`feedback_url`, `order_fields_json`, optional `quantity`, and `order_uuid`
-variables before sending requests. Use `{}` for `order_fields_json` when a
-product has no additional fields. The collection rejects non-HTTPS remote base
-URLs. The place-order request creates a real paid order and is skipped unless
-`confirm_paid_order` is explicitly set to `YES`. Its script builds the payload
-from the validated variables and resets that confirmation to `NO` before each
-attempt. It also clears the collection's `reference_id` after building the
-request, so every paid request requires a fresh opt-in and reference. The
-exported token value is blank; mark your local `bearer_token` variable as
-sensitive in Postman and never export its current value.
+The exported token stays blank. Never export your actual token or customer
+order data with the collection.
 
-## Security checklist
+## Local checks
 
-- Use HTTPS for the API and callback.
-- Store the Bearer token only in a server-side secret manager.
-- Restrict the token to known source IPs when possible.
-- Give every order a unique `reference_id`.
-- Make callback handling idempotent and verify final state with `GET /order`.
-- Never log tokens or full order fields containing customer data.
+With PHP/cURL and Node.js installed, run `node --test tests/examples.test.js`.
+The suite uses a loopback fake API only; it never contacts a workspace or
+creates a paid order. It checks optional feedback selection, capability gates,
+direct status reads, retry timing and Postman paid-request safeguards.
 
 ## License
 

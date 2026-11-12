@@ -4,6 +4,15 @@ declare(strict_types=1);
 
 $baseUrl = rtrim(trim((string)getenv('DHRU_RESELLER_BASE_URL')), '/');
 $bearerToken = trim((string)getenv('DHRU_RESELLER_TOKEN'));
+$statusReady = trim((string)getenv('DHRU_STATUS_POLLING_READY'));
+if (!in_array($statusReady, ['', '0', '1'], true)) {
+    throw new RuntimeException('DHRU_STATUS_POLLING_READY must be 0 or 1 after setup discovery.');
+}
+$feedbackUrl = trim((string)getenv('DHRU_FEEDBACK_URL'));
+$feedbackMode = strtolower(trim((string)getenv('DHRU_FEEDBACK_MODE')));
+if (!in_array($feedbackMode, ['', 'callback', 'polling'], true)) {
+    throw new RuntimeException('DHRU_FEEDBACK_MODE must be empty, callback or polling.');
+}
 $timeoutValue = trim((string)getenv('DHRU_RESELLER_TIMEOUT_SECONDS'));
 
 if ($baseUrl === '' || filter_var($baseUrl, FILTER_VALIDATE_URL) === false) {
@@ -50,4 +59,7 @@ return [
     'BASE_URL' => $baseUrl,
     'BEARER_TOKEN' => $bearerToken,
     'TIMEOUT_SECONDS' => $timeoutSeconds,
+    'FEEDBACK_URL' => $feedbackUrl,
+    'FEEDBACK_MODE' => $feedbackMode,
+    'STATUS_POLLING_READY' => $statusReady === '1',
 ];
